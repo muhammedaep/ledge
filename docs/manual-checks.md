@@ -39,7 +39,13 @@ The row appears with its destination beneath it.
 
 **Drag the row onto the Desktop.** The file should land there — a copy of it;
 the filed one stays put, which is what keeps undo working (see
-`known-limitations.md`).
+`known-limitations.md`). Do it once more with **⌘** held: still a copy.
+
+Then look in `~/Library/Caches`. No new `com.apple.SwiftUI.Drag-…` folder should
+have appeared; each one is a full copy of a dragged file that nothing deletes.
+
+**Click the row** without dragging: Finder opens with the file selected. The undo
+arrow still only undoes.
 
 If this does not work, nothing else matters: rule-based filing without drag-out is
 just an organiser, and the whole premise was doing both.

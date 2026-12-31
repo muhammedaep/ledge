@@ -44,6 +44,13 @@ ikonuna tıkla. Satır, altında hedefiyle birlikte görünür.
 
 **Satırı masaüstüne sürükle.** Dosya oraya düşmeli — bir kopyası; dosyalanmış
 olan yerinde kalır, undo'yu çalışır tutan da bu (bkz. `known-limitations.md`).
+Bir kez de **⌘** basılıyken dene: yine kopya olmalı.
+
+Sonra `~/Library/Caches` içine bak. Yeni bir `com.apple.SwiftUI.Drag-…` klasörü
+oluşmamalı; her biri, sürüklenen dosyanın kimsenin silmediği tam bir kopyasıdır.
+
+**Satıra tıkla**, sürükleme: Finder dosya seçili halde açılır. Geri alma oku yine
+yalnızca geri alır.
 
 Bu çalışmıyorsa gerisinin önemi yok: sürükleyip çıkarma olmadan kural tabanlı
 klasörleme sadece bir düzenleyicidir, oysa bütün önerme ikisini birden yapmaktı.

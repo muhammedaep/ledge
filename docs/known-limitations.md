@@ -200,18 +200,17 @@ has set a pink system accent sees the design's blue. That followed from the
 instruction that it look exactly like the design, and it is recorded here so
 the next person reads it as a decision rather than an oversight.
 
-## A dragged row hands over a copy
+## A dragged row copies, it never moves
 
-The drag out of the shelf puts one thing on the pasteboard, `public.file-url`,
-the way Finder's own drags do. SwiftUI's `onDrag` on macOS does not pass that
-URL through, though: it copies the file into
-`~/Library/Caches/com.apple.SwiftUI.Drag-<UUID>/` and the drop target is
-given *that* path — read off the drag pasteboard after a real drop on
-2026-09-03. So a row dropped on the Desktop puts a copy there, the filed file
-stays where it was, and undo keeps working.
+The drag out of the shelf is an AppKit dragging session with the file's own URL
+on the pasteboard, and it offers the drop target one operation: copy. A row
+dropped on the Desktop puts a copy there, the filed file stays where it was, and
+undo keeps working. Holding ⌘ does not turn it into a move.
 
-Until that day the row used `NSItemProvider(contentsOf:)`, which also
-registers the file's content type as a *file representation*, and the copy
-then arrived named `.com.apple.Foundation.NSItemProvider.XXXXXX.pdf` — an
-invoice nobody could recognise. The name is right now; the copy is SwiftUI's
-and stays.
+Up to 1.0.0 the row used SwiftUI's `onDrag`. On macOS that does not pass the URL
+through: it copies the file into
+`~/Library/Caches/com.apple.SwiftUI.Drag-<UUID>/`, gives the drop target *that*
+path, and never deletes the folder. On 2026-11-09 one Mac was holding 193 of
+them, 16 GB. 1.0.1 stops making them. It does not delete the ones already there:
+the folder name says only that some SwiftUI app made it, not that Ledge did. The
+release notes say how to remove them by hand.

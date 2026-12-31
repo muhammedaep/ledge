@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import LedgeCore
 
 /// One filed download: its icon, its name, the folder it went into, and the
@@ -84,16 +83,16 @@ struct ShelfRow: View {
     /// trusted from `isPresent`, which may be a sweep out of date.
     ///
     /// This check is load-bearing, and that is measured rather than assumed.
-    /// The provider the drag hands out wraps whatever URL it is given and never
-    /// touches the filesystem — its predecessor, `NSItemProvider(contentsOf:)`,
-    /// was checked on 2026-09-01 against a missing file with a known extension,
+    /// The `NSURL` the drag writes to the pasteboard is whatever URL it is
+    /// given; nothing on the way touches the filesystem. The item providers
+    /// that came before it were no better: `NSItemProvider(contentsOf:)` was
+    /// checked on 2026-09-01 against a missing file with a known extension,
     /// with no extension, with an unknown extension, and with no parent
     /// directory at all, and every one produced a non-nil provider advertising
-    /// `public.file-url`; the `NSItemProvider(item:typeIdentifier:)` that
-    /// replaced it takes an arbitrary `NSURL` and cannot do better. So nothing
-    /// downstream catches a stale row; without this the drag hands the drop
-    /// target a dangling URL. Do not simplify it away on the reasonable-looking
-    /// grounds that a provider for a missing file would be nil. It is not.
+    /// `public.file-url`. So nothing downstream catches a stale row; without
+    /// this the drag hands the drop target a dangling URL. Do not simplify it
+    /// away on the reasonable-looking grounds that a drag of a missing file
+    /// would fail by itself. It does not.
     ///
     /// `isPresent` short-circuits it, which also keeps the common stale case
     /// from touching the filesystem on the main actor at all.
@@ -106,7 +105,8 @@ struct ShelfRow: View {
         isPresent && FileEntry.exists(atPath: record.to.path)
     }
 
-    var body: some View {
+    /// Badge, name and metadata: the part of the row you pick up.
+    private var label: some View {
         HStack(spacing: Theme.Space.iconGap) {
             TypeBadge(fileExtension: record.to.pathExtension)
                 .opacity(isPresent ? 1 : 0.35)
@@ -135,6 +135,21 @@ struct ShelfRow: View {
             }
 
             Spacer(minLength: 4)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.Space.iconGap) {
+            label
+                .contentShape(Rectangle())
+                // Drag and click are both AppKit's, not SwiftUI's — see
+                // `FileDragSource`. The undo button sits outside this overlay
+                // so it keeps its own clicks.
+                .overlay {
+                    FileDragSource(url: record.to,
+                                   canDrag: isStillThere,
+                                   onClick: reveal)
+                }
 
             Button(action: onUndo) {
                 Image(systemName: "arrow.uturn.backward")
@@ -177,24 +192,13 @@ struct ShelfRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
-        .onDrag {
-            guard isStillThere() else { return NSItemProvider() }
-            // `public.file-url` and nothing else — the shape Finder's own
-            // drags have. `NSItemProvider(contentsOf:)` registers the file's
-            // content type as well, as a *file representation*, and a drop
-            // target that asks for that one is handed a nameless temporary
-            // copy — `.com.apple.Foundation.NSItemProvider.XXXXXX.pdf` — in
-            // place of the file. Seen on 2026-09-03 dropping an invoice. The
-            // row's one job is to hand over the real file.
-            return NSItemProvider(item: record.to as NSURL,
-                                  typeIdentifier: UTType.fileURL.identifier)
-        }
-        .onTapGesture {
-            // A stale row does nothing. Revealing it would open the parent
-            // folder, which is precisely where the file no longer is.
-            guard isStillThere() else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([record.to])
-        }
+    }
+
+    private func reveal() {
+        // A stale row does nothing. Revealing it would open the parent
+        // folder, which is precisely where the file no longer is.
+        guard isStillThere() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([record.to])
     }
 
     /// Destination, subdivision and time in one line — or, when the file is
@@ -208,5 +212,106 @@ struct ShelfRow: View {
             return "\(String(localized: "Moved or deleted")) · \(filedWhen)"
         }
         return "\(projectName ?? destinationTrail) · \(filedWhen)"
+    }
+}
+
+/// The row's drag source and click target, done in AppKit.
+///
+/// This used to be SwiftUI's `.onDrag`, and that leaked disk. Every drag out
+/// of the shelf went through SwiftUI's item-provider bridge, which hands the
+/// drop target a *copy* of the file in a
+/// `~/Library/Caches/com.apple.SwiftUI.Drag-<UUID>/` folder rather than the
+/// file itself — and never cleans it up. Found on 2026-11-09:
+/// 193 such folders, 16 GB, holding full copies of files the shelf had filed
+/// (a 4K video among them). Narrowing the provider to `public.file-url`
+/// (0bb967b) was the fix for a different copy; whatever the provider
+/// registers, it still goes through the bridge.
+///
+/// So the drag skips SwiftUI entirely: an `NSURL` written straight to the
+/// pasteboard by `beginDraggingSession`, which is exactly what a drag out of
+/// Finder is. No provider, no bridge, no copy left behind. Do not move this back to
+/// `.onDrag` or `.draggable` for tidiness.
+///
+/// The click lives here too because the view takes the mouse: a mouse-up with
+/// no drag in between is a click, and SwiftUI's tap gesture underneath would
+/// never see it.
+private struct FileDragSource: NSViewRepresentable {
+    let url: URL
+    let canDrag: @MainActor () -> Bool
+    let onClick: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> SourceView {
+        let view = SourceView()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: SourceView, context: Context) {
+        view.url = url
+        view.canDrag = canDrag
+        view.onClick = onClick
+    }
+
+    final class SourceView: NSView, NSDraggingSource {
+        var url: URL?
+        var canDrag: @MainActor () -> Bool = { false }
+        var onClick: @MainActor () -> Void = {}
+
+        /// The mouse-down a drag or click would start from; nil once a drag
+        /// has begun, so the mouse-up that ends it is not also a click.
+        private var pressed: NSEvent?
+
+        /// How far the pointer travels before a press becomes a drag. Below
+        /// it, a slightly shaky click is still a click.
+        private static let dragThreshold: CGFloat = 3
+
+        /// The shelf is a panel that is often not key when the pointer
+        /// arrives; the first press should drag, not just focus it.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            pressed = event
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = pressed else { return }
+            let dx = event.locationInWindow.x - start.locationInWindow.x
+            let dy = event.locationInWindow.y - start.locationInWindow.y
+            guard hypot(dx, dy) >= Self.dragThreshold else { return }
+            pressed = nil
+            // Re-read at gesture time; a stale row does not drag.
+            guard let url, canDrag() else { return }
+
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let side: CGFloat = 32
+            let point = convert(start.locationInWindow, from: nil)
+            item.setDraggingFrame(
+                NSRect(x: point.x - side / 2, y: point.y - side / 2,
+                       width: side, height: side),
+                contents: icon
+            )
+            beginDraggingSession(with: [item], event: start, source: self)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { pressed = nil }
+            guard pressed != nil else { return }
+            onClick()
+        }
+
+        func draggingSession(_ session: NSDraggingSession,
+                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            // Copy, and only copy. Offering `.move` as Finder does would let a
+            // drop on the Desktop — same volume, so Finder's default is a move
+            // — take the file out of the folder it was filed into, and the
+            // row's undo with it. Nothing inside the app accepts a drop.
+            context == .outsideApplication ? .copy : []
+        }
+
+        /// Without this a held ⌘ or ⌥ can narrow the mask to an operation that
+        /// is not on offer, and the drop is refused instead of copying.
+        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
     }
 }
